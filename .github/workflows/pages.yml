@@ -18,25 +18,37 @@ jobs:
       url: ${{ steps.dep.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: 압축파일 풀기 (zip이 있으면 zip 사용, 없으면 저장소 파일 사용)
+      - name: 압축파일 풀기 (DrawingPathfinder.zip 우선, 안에 zip이 또 있어도 처리)
         run: |
-          ZIP=$(ls *.zip 2>/dev/null | tail -1 || true)
+          echo "저장소 루트 파일:"; ls -la
+          ZIP=DrawingPathfinder.zip
+          [ -f "$ZIP" ] || ZIP=$(ls *.zip 2>/dev/null | tail -1 || true)
           if [ -n "$ZIP" ]; then
             echo "사용할 zip: $ZIP"
             mkdir _src
-            unzip -q -o "$ZIP" '*index.html' '*sw.js' '*manifest.webmanifest' '*icons/*' '*img/*' -d _src
-            SRC=$(dirname "$(find _src -name index.html | head -1)")
+            unzip -q -o "$ZIP" -d _src
+            # zip 안에 zip이 또 들어 있으면 한 번 더 풉니다
+            for Z in $(find _src -name '*.zip' | head -5); do
+              unzip -q -o "$Z" -d "$(dirname "$Z")/_in_$(basename "$Z" .zip)"
+            done
+            IDX=$(find _src -name index.html -not -path '*/node_modules/*' | head -1)
+            if [ -z "$IDX" ]; then
+              echo "::error::zip 안에서 index.html을 찾지 못했습니다. 저장소 루트의 DrawingPathfinder.zip 안에 pid_38/index.html 이 있어야 합니다."
+              unzip -l "$ZIP" | head -30
+              exit 1
+            fi
+            SRC=$(dirname "$IDX")
           else
             SRC=.
           fi
           echo "SRC=$SRC" >> $GITHUB_ENV
       - name: 버전 도장 찍기 (자동 업데이트용)
         run: sed -i "s/const VERSION='[^']*'/const VERSION='${{ github.run_number }}'/" "$SRC/sw.js"
-      - name: 배포용 폴더 만들기
+      - name: 배포용 폴더 만들기 (도면 이미지는 절대 포함하지 않음)
         run: |
           mkdir site
-          cp -r "$SRC/index.html" "$SRC/sw.js" "$SRC/manifest.webmanifest" "$SRC/icons" "$SRC/img" site/
-          ls site; ls site/img | wc -l
+          cp -r "$SRC/index.html" "$SRC/sw.js" "$SRC/manifest.webmanifest" "$SRC/icons" site/
+          ls -R site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
